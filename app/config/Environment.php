@@ -15,7 +15,7 @@ class Environment
             return;
         }
 
-        $envFile = $path ?: __DIR__ . '/../../.env';
+        $envFile = $path ?: (getenv('SIMPLE_API_ENV_FILE') ?: __DIR__ . '/../../.env');
         
         if (!file_exists($envFile)) {
             throw new \Exception("Arquivo .env não encontrado: $envFile");

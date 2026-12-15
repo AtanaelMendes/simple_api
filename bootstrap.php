@@ -13,7 +13,8 @@ ini_set('error_log', $path);
 error_reporting(E_ALL);
 
 // Load Composer autoloader first
-$composerAutoload = __DIR__ . '/vendor/autoload.php';
+$vendorPath = getenv('COMPOSER_VENDOR_DIR') ?: __DIR__ . '/vendor';
+$composerAutoload = $vendorPath . '/autoload.php';
 if (!file_exists($composerAutoload)) {
     die('Composer dependencies not installed. Run "composer install" first.');
 }
@@ -21,11 +22,10 @@ require $composerAutoload;
 
 // Load environment variables before defining constants
 try {
-    // Check for newer version of .env file with correct encoding
-    $envFile = '.env';
-    
+    $envPath = getenv('SIMPLE_API_ENV_FILE') ?: __DIR__ . '/.env';
+    $envFile = basename($envPath);
+
     // Manual parsing of .env file to avoid encoding issues
-    $envPath = __DIR__ . '/' . $envFile;
     if (file_exists($envPath)) {
         $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         foreach ($lines as $line) {
