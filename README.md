@@ -18,7 +18,7 @@ A lightweight PHP micro-framework with **Controller / Service / Repository / Mod
 
 ## Requirements
 
-- PHP 8.0+
+- PHP 8.2+
 - Composer
 - MySQL 5.7+ or PostgreSQL 12+
 - Apache with `mod_rewrite` enabled
@@ -28,8 +28,8 @@ A lightweight PHP micro-framework with **Controller / Service / Repository / Mod
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-username/simple-api.git
-cd simple-api
+git clone https://github.com/AtanaelMendes/simple_api.git
+cd simple_api
 ```
 
 ### 2. Install dependencies
@@ -120,8 +120,10 @@ simple_api/
 │   ├── Config/
 │   │   └── Environment.php  # .env parser
 │   │
-│   └── Utils/
-│       └── Logger.php     # File-based logger
+│   ├── Utils/
+│   │   └── Logger.php     # File-based logger
+│   │
+│   └── Exceptions/        # Custom exceptions
 │
 ├── database/
 │   ├── migrations/        # Migration files
