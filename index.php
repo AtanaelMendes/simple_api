@@ -119,7 +119,7 @@ if (isset($_GET['route'])) {
     $absolutPath = str_replace("\\", "/", __DIR__);
     $relativePath = str_replace("\\", "/", $_SERVER["DOCUMENT_ROOT"]);
     $relativePath = str_replace($relativePath, '', $absolutPath)."/";
-    $path = str_replace($relativePath, '', $uri);
+    $path = str_starts_with($uri, $relativePath) ? substr($uri, strlen($relativePath)) : $uri;
 }
 
 $routeResult = $app->getRoute($method, $path);

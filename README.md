@@ -16,6 +16,41 @@ A lightweight PHP micro-framework with **Controller / Service / Repository / Mod
 -  **Soft delete** support
 -  **CORS** handling
 
+## Development with Docker (optional)
+
+With Docker and Docker Compose v2 installed, run this from the repository root:
+
+```bash
+docker compose up
+```
+
+Compose starts PHP 8.3 with Apache and MySQL 8.4. The API installs Composer
+dependencies and runs pending migrations before Apache starts. The MySQL
+service creates the two tables used by `/menus` when it initializes a fresh
+database. No local PHP, Composer, MySQL or `.env` setup is required.
+
+```bash
+curl http://localhost:8080/hello-world
+curl http://localhost:8080/menus
+```
+
+Source edits are picked up on the next request. The API listens on localhost
+and MySQL is available only to services on the Compose network. Docker uses
+`docker/dev.env` for local development, so your manual setup can use its own
+`.env`. To change the published API port, set `SIMPLE_API_PORT` before starting
+Compose.
+
+```bash
+docker compose exec api php migrate.php status
+docker compose exec api php migrate.php migrate
+docker compose exec api php seed.php seed
+docker compose exec api composer install
+docker compose down
+```
+
+Seeders are optional. `docker compose down` preserves the named volumes for
+database data, Composer dependencies and application logs.
+
 ## Requirements
 
 - PHP 8.2+
