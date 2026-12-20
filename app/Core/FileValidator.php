@@ -2,154 +2,187 @@
 
 namespace App\Core;
 
+use InvalidArgumentException;
+use LogicException;
+
 /**
- * Objeto encadeável retornado por Request::getFileVal().
+ * Valida um único arquivo da requisição com regras encadeáveis.
  *
- * Terminais:
- *   ->value       — propriedade mágica; retorna o array $_FILES ou null (campo opcional)
- *   ->required()  — lança InvalidArgumentException se nenhum arquivo foi enviado
- *
- * Validadores (retornam $this; só executam se o arquivo não for null):
- *   ->invalidType()          — lança se houve erro de upload
- *   ->maxSize(int $bytes)    — lança se o tamanho exceder $bytes
- *   ->maxFileSize(string)    — lança se o tamanho exceder o valor legível ('2mb', '500kb', etc.)
- *   ->mimeType(string[])     — lança se o MIME type não estiver na lista permitida
- *   ->extension(string[])    — lança se a extensão não estiver na lista permitida
- *
- * Exemplos:
- *   $photo = $request->getFileVal('photo')
- *       ->maxSize(2 * 1024 * 1024)
- *       ->maxFileSize('3mb')
- *       ->required('Foto de perfil é obrigatória!');
- *
- *   $doc = $request->getFileVal('doc')
- *       ->invalidType('Falha no envio do arquivo')
- *       ->mimeType(['application/pdf'], 'Apenas PDF é aceito')
- *       ->extension(['pdf'], 'Extensão inválida')
- *       ->maxFileSize('10mb')
- *       ->value;  // opcional
+ * @property-read array<string, mixed>|null $value Metadados PHP do arquivo, quando disponível.
  */
 class FileValidator
 {
-    /**
-     * @param array{name:string,type:string,tmp_name:string,error:int,size:int}|null $fileData
-     */
-    public function __construct(
-        private readonly string $key,
-        private readonly mixed $fileData,
-        private readonly bool $uploadValid,
-    ) {}
+    private ?array $fileData;
+    private bool $uploadValid;
 
-    /** Acesso via ->value: retorna o array $_FILES[$key] ou null. */
-    public function __get(string $name): mixed
+    /**
+     * @param mixed $fileData Metadados de um campo de $_FILES ou null se ausente.
+     */
+    public function __construct(private string $key, mixed $fileData, bool $uploadValid)
     {
-        if ($name === 'value') {
-            return $this->fileData;
+        if ($fileData === null || (is_array($fileData) && ($fileData['error'] ?? null) === UPLOAD_ERR_NO_FILE)) {
+            $this->fileData = null;
+            $this->uploadValid = $uploadValid;
+            return;
         }
-        return null;
+
+        $this->uploadValid = $uploadValid && $this->hasUploadMetadata($fileData);
+        $this->fileData = $this->uploadValid ? $fileData : null;
     }
 
-    /** Terminal obrigatório: lança se nenhum arquivo foi enviado. */
-    public function required(string $message = 'Arquivo obrigatório!'): mixed
+    /** Retorna os metadados de um arquivo opcional. */
+    public function __get(string $name): mixed
+    {
+        return $name === 'value' ? $this->fileData : null;
+    }
+
+    /** Exige o arquivo e retorna seus metadados. */
+    public function required(string $message = 'Arquivo obrigatório!'): array
     {
         if ($this->fileData === null) {
-            throw new \InvalidArgumentException($message, 400);
+            throw new ValidationException($this->key, $message);
         }
+
         return $this->fileData;
     }
 
-    /** Lança se houve erro no upload (ex.: falha de transferência, sem permissão). */
+    /** Rejeita upload interrompido, excedido ou em formato múltiplo. */
     public function invalidType(string $message = 'Erro no envio do arquivo!'): static
     {
         if (!$this->uploadValid) {
-            throw new \InvalidArgumentException($message, 400);
+            throw new ValidationException($this->key, $message);
         }
+
         return $this;
     }
 
     /**
-     * Lança se o tamanho exceder $maxBytes (int → bytes) ou se as dimensões excederem
-     * [largura, altura] em pixels (array → validação de imagem).
+     * Limita o tamanho em bytes ou as dimensões de uma imagem em pixels.
+     *
+     * @param int|array{int, int} $maxBytes Máximo em bytes ou par [largura, altura].
      */
     public function maxSize(int|array $maxBytes, string $message = 'Arquivo muito grande!'): static
+    {
+        if (is_int($maxBytes)) {
+            return $this->validateSize($maxBytes, "$message (máximo: $maxBytes bytes)");
+        }
+
+        $width = $maxBytes[0] ?? null;
+        $height = $maxBytes[1] ?? null;
+        if (count($maxBytes) !== 2 || !is_int($width) || !is_int($height) || $width < 1 || $height < 1) {
+            throw new InvalidArgumentException('Informe dimensões máximas como [largura, altura] em pixels.');
+        }
+
+        if ($this->fileData === null) {
+            return $this;
+        }
+
+        $path = $this->fileData['tmp_name'];
+        $image = is_file($path) ? @getimagesize($path) : false;
+        if ($image === false) {
+            throw new ValidationException($this->key, 'Arquivo inválido: não é uma imagem.');
+        }
+
+        [$actualWidth, $actualHeight] = $image;
+        if ($actualWidth > $width || $actualHeight > $height) {
+            throw new ValidationException(
+                $this->key,
+                "$message (máximo: {$width}x{$height}px; recebido: {$actualWidth}x{$actualHeight}px)"
+            );
+        }
+
+        return $this;
+    }
+
+    /** Limita o tamanho em unidades legíveis, como `500kb`, `2mb` ou `1gb`. */
+    public function maxFileSize(string $size, string $message = 'Arquivo muito grande!'): static
+    {
+        if (preg_match('/\A([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb)?\z/i', trim($size), $matches) !== 1) {
+            throw new InvalidArgumentException('Informe um tamanho em bytes, KB, MB ou GB.');
+        }
+
+        $multiplier = match (strtolower($matches[2] ?? '')) {
+            'kb' => 1024,
+            'mb' => 1024 ** 2,
+            'gb' => 1024 ** 3,
+            default => 1,
+        };
+        $bytes = floor((float) $matches[1] * $multiplier);
+        if ($bytes >= (float) PHP_INT_MAX) {
+            throw new InvalidArgumentException('O limite de tamanho excede a capacidade de representação em bytes.');
+        }
+
+        return $this->validateSize((int) $bytes, "$message (máximo: $size)");
+    }
+
+    /**
+     * Verifica o tipo MIME detectado pelo conteúdo do arquivo temporário.
+     *
+     * @param list<string> $allowed Tipos MIME aceitos.
+     */
+    public function mimeType(array $allowed, string $message = 'Tipo de arquivo não permitido!'): static
     {
         if ($this->fileData === null) {
             return $this;
         }
 
-        if (is_array($maxBytes)) {
-            [$maxWidth, $maxHeight] = $maxBytes;
-            $imageInfo = @getimagesize($this->fileData['tmp_name']);
-            if ($imageInfo === false) {
-                throw new \InvalidArgumentException('Arquivo inválido: não é uma imagem.', 400);
-            }
-            [$width, $height] = $imageInfo;
-            if ($width > $maxWidth || $height > $maxHeight) {
-                throw new \InvalidArgumentException(
-                    "A imagem deve ter no máximo {$maxWidth}x{$maxHeight}px. Recebida: {$width}x{$height}px.",
-                    400
-                );
-            }
-            return $this;
+        if (!class_exists(\finfo::class)) {
+            throw new LogicException('A validação de MIME requer a extensão PHP fileinfo.');
         }
 
-        if ($this->fileData['size'] > $maxBytes) {
-            throw new \InvalidArgumentException($message . " (máximo: $maxBytes bytes)", 400);
+        $path = $this->fileData['tmp_name'];
+        $detector = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = is_file($path) ? @$detector->file($path) : false;
+        if ($mime === false || !in_array($mime, $allowed, true)) {
+            throw new ValidationException($this->key, $message . ' (permitido: ' . implode(', ', $allowed) . ')');
         }
+
         return $this;
     }
 
     /**
-     * Lança se o tamanho exceder o valor em formato legível.
-     * Aceita: '500', '500b', '2kb', '3mb', '1gb' (case-insensitive).
-     */
-    public function maxFileSize(string $size, string $message = 'Arquivo muito grande!'): static
-    {
-        return $this->maxSize($this->parseSize($size), $message. " (máximo: $size)");
-    }
-
-    /**
-     * Lança se o MIME type do arquivo não estiver na lista permitida.
-     * Exemplo: ->mimeType(['image/jpeg', 'image/png'])
-     */
-    public function mimeType(array $allowed, string $message = 'Tipo de arquivo não permitido!'): static
-    {
-        if ($this->fileData !== null && !in_array($this->fileData['type'], $allowed, true)) {
-            throw new \InvalidArgumentException($message . " (permitido: " . implode(', ', $allowed) . ")", 400);
-        }
-        return $this;
-    }
-
-    /**
-     * Lança se a extensão do arquivo não estiver na lista permitida (sem ponto, case-insensitive).
-     * Exemplo: ->extension(['jpg', 'png', 'gif'])
+     * Verifica a extensão do nome enviado, sem diferenciar maiúsculas de minúsculas.
+     *
+     * @param list<string> $allowed Extensões permitidas, com ou sem ponto inicial.
      */
     public function extension(array $allowed, string $message = 'Extensão de arquivo não permitida!'): static
     {
-        if ($this->fileData !== null) {
-            $ext = strtolower(pathinfo($this->fileData['name'], PATHINFO_EXTENSION));
-            $allowed = array_map('strtolower', $allowed);
-            if (!in_array($ext, $allowed, true)) {
-                throw new \InvalidArgumentException($message . " (permitido: " . implode(', ', $allowed) . ")", 400);
-            }
+        if ($this->fileData === null) {
+            return $this;
         }
+
+        $extension = strtolower(pathinfo($this->fileData['name'], PATHINFO_EXTENSION));
+        $allowed = array_map(static fn (string $value): string => strtolower(ltrim($value, '.')), $allowed);
+        if (!in_array($extension, $allowed, true)) {
+            throw new ValidationException($this->key, $message . ' (permitido: ' . implode(', ', $allowed) . ')');
+        }
+
         return $this;
     }
 
-    // -------------------------------------------------------------------------
-
-    /** Converte string de tamanho legível para bytes. */
-    private function parseSize(string $size): int
+    /** Confirma a estrutura PHP de um upload único bem-sucedido. */
+    private function hasUploadMetadata(mixed $fileData): bool
     {
-        $size  = strtolower(trim($size));
-        $unit  = ltrim(preg_replace('/[0-9.]/', '', $size));
-        $value = (float) preg_replace('/[^0-9.]/', '', $size);
+        return is_array($fileData)
+            && ($fileData['error'] ?? null) === UPLOAD_ERR_OK
+            && is_string($fileData['name'] ?? null)
+            && is_string($fileData['tmp_name'] ?? null)
+            && $fileData['tmp_name'] !== ''
+            && is_int($fileData['size'] ?? null)
+            && $fileData['size'] >= 0;
+    }
 
-        return (int) match ($unit) {
-            'kb'    => $value * 1024,
-            'mb'    => $value * 1024 ** 2,
-            'gb'    => $value * 1024 ** 3,
-            default => $value,   // 'b' ou sem unidade → bytes
-        };
+    /** Compara o tamanho registrado pelo PHP com o limite em bytes. */
+    private function validateSize(int $maxBytes, string $message): static
+    {
+        if ($maxBytes < 0) {
+            throw new InvalidArgumentException('O limite de tamanho deve ser não negativo.');
+        }
+
+        if ($this->fileData !== null && $this->fileData['size'] > $maxBytes) {
+            throw new ValidationException($this->key, $message);
+        }
+
+        return $this;
     }
 }

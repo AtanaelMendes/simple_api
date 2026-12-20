@@ -106,20 +106,23 @@ include 'routes.php';
 // Get HTTP method
 $method = $_SERVER['REQUEST_METHOD'];
 
-// Get request URI
-$uri = $_SERVER['REQUEST_URI'];
-
-// Remove query string
-$uri = strtok($uri, '?');
-
-// Resolve path for both rewrite and non-rewrite scenarios
+// Preserve the explicit route override for servers without URL rewriting.
 if (isset($_GET['route'])) {
     $path = $_GET['route'];
 } else {
-    $absolutPath = str_replace("\\", "/", __DIR__);
-    $relativePath = str_replace("\\", "/", $_SERVER["DOCUMENT_ROOT"]);
-    $relativePath = str_replace($relativePath, '', $absolutPath)."/";
-    $path = str_replace($relativePath, '', $uri);
+    $uri = explode('?', $_SERVER['REQUEST_URI'], 2)[0];
+    $appDirectory = str_replace('\\', '/', __DIR__);
+    $documentRoot = rtrim(str_replace('\\', '/', $_SERVER['DOCUMENT_ROOT']), '/');
+
+    // Remove only the application's leading directory prefix, preserving route segments.
+    if (str_starts_with($appDirectory . '/', $documentRoot . '/')) {
+        $basePath = substr($appDirectory, strlen($documentRoot));
+        if ($basePath !== '' && str_starts_with($uri . '/', $basePath . '/')) {
+            $uri = substr($uri, strlen($basePath));
+        }
+    }
+
+    $path = trim($uri, '/');
 }
 
 $routeResult = $app->getRoute($method, $path);
