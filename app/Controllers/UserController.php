@@ -4,10 +4,9 @@ namespace App\Controllers;
 
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\ValidationException;
 use App\Utils\Logger;
 use App\Services\UserService;
-use Respect\Validation\Validator as v;
-use Respect\Validation\Exceptions\NestedValidationException;
 
 class UserController extends Controller
 {
@@ -69,24 +68,10 @@ class UserController extends Controller
     public function store(Request $request, Response $response)
     {
         try {
-            $params = $request->getParams();
-
-            // Validate input
-            $validator = v::key('user_name', v::stringType()->notEmpty()->length(1, 100))
-                ->key('user_email', v::email()->length(null, 150))
-                ->key('user_password', v::stringType()->notEmpty()->length(6, null));
-
-            try {
-                $validator->assert($params);
-            } catch (NestedValidationException $e) {
-                return $response->validationError($e->getMessages());
+            [$data, $errors] = $this->validateUserInput($request, true);
+            if ($errors !== []) {
+                return $response->validationError($errors);
             }
-
-            $data = [
-                'user_name' => $request->getParam('user_name'),
-                'user_email' => $request->getParam('user_email'),
-                'user_password' => $request->getParam('user_password'),
-            ];
 
             $user = $this->service->create($data);
 
@@ -113,35 +98,16 @@ class UserController extends Controller
                 return $response->validationError('User ID is required');
             }
 
-            $params = $request->getParams();
-
-            if (empty($params)) {
+            if ($request->getParams() === []) {
                 return $response->validationError('No data provided for update');
             }
 
-            // Validate fields if provided
-            if (isset($params['user_email'])) {
-                $emailValidator = v::email()->length(null, 150);
-                if (!$emailValidator->validate($params['user_email'])) {
-                    return $response->validationError('Invalid email format');
-                }
+            [$data, $errors] = $this->validateUserInput($request, false);
+            if ($errors !== []) {
+                return $response->validationError(reset($errors));
             }
 
-            if (isset($params['user_name'])) {
-                $nameValidator = v::stringType()->notEmpty()->length(1, 100);
-                if (!$nameValidator->validate($params['user_name'])) {
-                    return $response->validationError('Name must be between 1 and 100 characters');
-                }
-            }
-
-            if (isset($params['user_password'])) {
-                $passValidator = v::stringType()->notEmpty()->length(6, null);
-                if (!$passValidator->validate($params['user_password'])) {
-                    return $response->validationError('Password must be at least 6 characters');
-                }
-            }
-
-            $user = $this->service->update($id, $params);
+            $user = $this->service->update($id, $data);
 
             if (!$user) {
                 return $response->notFound('User not found');
@@ -152,6 +118,60 @@ class UserController extends Controller
             Logger::error($e->getMessage(), basename(__FILE__)." linha-> ".__LINE__, "UserController_");
             return $response->error('Error updating user: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Collect field errors and pass only validated values to the service.
+     * Creation requires all three fields. An update processes supplied values.
+     *
+     * @return array{0: array<string, string>, 1: array<string, string>}
+     */
+    private function validateUserInput(Request $request, bool $creating): array
+    {
+        $nameError = 'Name must be between 1 and 100 characters';
+        $emailError = 'Invalid email format';
+        $passwordError = 'Password must be at least 6 characters';
+
+        $fields = [
+            'user_email' => fn () => $request->getEmailVal('user_email')
+                ->invalidType($emailError)
+                ->strMaxLength(150, $emailError)
+                ->required($emailError),
+            'user_name' => fn () => $request->getStringVal('user_name')
+                ->invalidType($nameError)
+                ->strMinLength(1, $nameError)
+                ->strMaxLength(100, $nameError)
+                ->required($nameError),
+            'user_password' => function () use ($request, $passwordError): string {
+                $password = $request->getRawStringVal('user_password')
+                    ->invalidType($passwordError)
+                    ->strMinLength(6, $passwordError)
+                    ->required($passwordError);
+
+                if (str_contains($password, "\0")) {
+                    throw new ValidationException('user_password', 'Password contains a null character');
+                }
+
+                return $password;
+            },
+        ];
+
+        $data = [];
+        $errors = [];
+        $params = $request->getParams();
+        foreach ($fields as $field => $validate) {
+            if (!$creating && !isset($params[$field])) {
+                continue;
+            }
+
+            try {
+                $data[$field] = $validate();
+            } catch (ValidationException $error) {
+                $errors[$error->getField()] = $error->getMessage();
+            }
+        }
+
+        return [$data, $errors];
     }
 
     /**

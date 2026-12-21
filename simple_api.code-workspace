@@ -2,9 +2,6 @@
 	"folders": [
 		{
 			"path": "."
-		},
-		{
-			"path": "../sofdoc-v3"
 		}
 	],
 	"settings": {}
