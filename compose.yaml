@@ -1,0 +1,40 @@
+services:
+  api:
+    build: ./docker
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SIMPLE_API_ENV_FILE: /var/www/html/docker/dev.env
+    ports:
+      - "127.0.0.1:${SIMPLE_API_PORT:-8080}:80"
+    volumes:
+      - .:/var/www/html
+      - composer_vendor:/opt/simple-api/vendor
+      - api_logs:/var/www/html/logs
+
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: simple_api
+      MYSQL_USER: simple_api
+      MYSQL_PASSWORD: simple_api_dev
+      MYSQL_ROOT_PASSWORD: simple_api_root_dev
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1
+          --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}" --execute="SELECT 1"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  composer_vendor:
+  api_logs:
+  mysql_data:
