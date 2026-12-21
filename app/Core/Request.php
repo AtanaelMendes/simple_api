@@ -2,8 +2,10 @@
 
 namespace App\Core;
 
-class Request extends Sanitizer
+/** HTTP input and field-level access to the native validation middleware. */
+class Request
 {
+    private Sanitizer $sanitizer;
     private $attributes; // GET parameters
     private $params;     // POST parameters
     private $routeParams; // Route parameters (from URL patterns)
@@ -13,6 +15,7 @@ class Request extends Sanitizer
 
     public function __construct()
     {
+        $this->sanitizer = new Sanitizer();
         $this->attributes = $_GET;
         $this->params = $this->parsePostData();
         $this->routeParams = [];
@@ -121,6 +124,11 @@ class Request extends Sanitizer
                 $headers[$header] = $value;
             }
         }
+        $contentType = $this->getContentType();
+        if ($contentType !== '') {
+            $headers['content-type'] = $contentType;
+        }
+
         return $headers;
     }
 
@@ -292,14 +300,15 @@ class Request extends Sanitizer
     }
 
     /**
-     * Sanitize for database (additional escaping)
+     * Apply legacy string escaping.
+     *
+     * @deprecated Use prepared statements with bound parameters for database writes.
      */
     public function sanitizeForDb($value)
     {
         $value = $this->sanitize($value);
 
         if (is_string($value)) {
-            // Escape para prevenir SQL injection (básico)
             $value = addslashes($value);
         }
 
@@ -486,18 +495,13 @@ class Request extends Sanitizer
         return isset($this->routeParams[$key]);
     }
 
+    /** Check whether a body field is present, ignoring frontend null placeholders. */
     public function has(string $key): bool
     {
-        if (array_key_exists($key, $this->params)) {
-            $value = $this->params[$key];
-            if (is_string($value)) {
-                if (in_array(strtolower($value), ['null', 'undefined', 'nan'], true)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        return false;
+        $value = $this->params[$key] ?? null;
+
+        return array_key_exists($key, $this->params)
+            && (!is_string($value) || !in_array(strtolower(trim($value)), ['null', 'undefined', 'nan'], true));
     }
 
     /**
@@ -508,166 +512,261 @@ class Request extends Sanitizer
         return $this->routeParams;
     }
 
-    // -------------------------------------------------------------------------
-    // Métodos fluent (*Val): retornam RespectValidationMiddleware para encadeamento.
-    // Terminais: ->value (opcional) ou ->required() (obrigatório).
-    // -------------------------------------------------------------------------
+    /**
+     * Convert a body field before applying rules. A default only replaces
+     * missing or empty input. Invalid nonempty input remains distinguishable.
+     *
+     * @param callable(mixed): mixed $convert
+     */
+    private function validateField(
+        string $key,
+        callable $convert,
+        mixed $default = null,
+        bool $literal = false
+    ): RespectValidationMiddleware {
+        $raw = $this->params[$key] ?? null;
+        $missing = $raw === null || $raw === ''
+            || (!$literal && (!$this->has($key) || (is_string($raw) && trim($raw) === '')));
 
-    public function getInt(string $key): RespectValidationMiddleware
-    {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key) : null;
-        $typed  = $exists ? parent::getInt($raw, null) : null;
-        // typeValid = false somente quando o campo existe com valor não-vazio e a conversão falhou
-        $typeValid = !($exists && !is_null($raw) && $raw !== '' && is_null($typed));
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        if ($missing) {
+            return new RespectValidationMiddleware($key, $raw, $default, true, $this->params);
+        }
+
+        $value = $convert($raw);
+
+        return new RespectValidationMiddleware($key, $raw, $value, $value !== null, $this->params);
     }
 
+    /** Validate an integer body field. */
+    public function getInt(string $key, ?int $default = null): RespectValidationMiddleware
+    {
+        return $this->validateField($key, [$this->sanitizer, 'getInt'], $default);
+    }
+
+    /** Validate a string body field with SofDoc-style whitespace normalization. */
     public function getString(string $key, ?string $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
-        $typed  = $exists ? parent::getString($raw, $default) : $default;
-        $typeValid = !($exists && !is_null($raw) && $raw !== '' && is_null($typed));
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        return $this->validateField($key, [$this->sanitizer, 'getString'], $default);
     }
 
+    /** Validate a string verbatim for credentials and other opaque values. */
+    public function getRawStringVal(string $key): RespectValidationMiddleware
+    {
+        return $this->validateField($key, static fn ($value) => is_string($value) ? $value : null, null, true);
+    }
+
+    /** Validate a decimal body field. */
     public function getFloat(string $key, ?float $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
-        $typed  = $exists ? parent::getFloat($raw, $default) : $default;
-        $typeValid = !($exists && !is_null($raw) && $raw !== '' && is_null($typed));
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        return $this->validateField($key, [$this->sanitizer, 'getFloat'], $default);
     }
 
+    /** Validate a boolean body field. */
     public function getBoolean(string $key, ?bool $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
-
-        if (!$exists || is_null($raw) || $raw === '') {
-            return new RespectValidationMiddleware($key, $raw, null, true, $this->params);
-        }
-
-        $typeValid = parent::isBoolean($raw);
-        $typed     = $typeValid ? parent::getBoolean($raw) : null;
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        return $this->validateField($key, function ($value): ?bool {
+            return $this->sanitizer->isBoolean($value) ? $this->sanitizer->getBoolean($value) : null;
+        }, $default);
     }
 
+    /** Validate an email address and preserve its spelling. */
     public function getEmail(string $key, ?string $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
-        $typed  = ($exists && is_string($raw)) ? parent::getEmail($raw, $default) : $default;
-        $typeValid = !($exists && !is_null($raw) && $raw !== '' && is_null($typed));
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        return $this->validateField($key, [$this->sanitizer, 'getEmail'], $default);
     }
 
+    /** Validate a date and expose it as YYYY-MM-DD. */
     public function getDate(string $key, ?string $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
-
-        if (!$exists || is_null($raw) || $raw === '') {
-            return new RespectValidationMiddleware($key, $raw, null, true, $this->params);
-        }
-
-        $dt        = parent::parseDateValue($raw);
-        $typeValid = $dt !== null;
-        $typed     = $dt !== null ? $dt->format('Y-m-d') : null;
-        return new RespectValidationMiddleware($key, $raw, $typed, $typeValid, $this->params);
+        return $this->validateField($key, function ($value): ?string {
+            return $this->sanitizer->parseDateValue($value)?->format('Y-m-d');
+        }, $default);
     }
 
-    public function getFile(string $key, ?array $default = null): FileValidationMiddleware
-    {
-        $file = $_FILES[$key] ?? $default;
-
-        // Arquivo não enviado ou campo ausente
-        if (is_null($file) || $file['error'] === UPLOAD_ERR_NO_FILE) {
-            return new FileValidationMiddleware($key, null, true);
-        }
-
-        // Erro de upload (tamanho excedido no php.ini, falha de transferência, etc.)
-        if ($file['error'] !== UPLOAD_ERR_OK) {
-            return new FileValidationMiddleware($key, null, false);
-        }
-
-        return new FileValidationMiddleware($key, $file, true);
-    }
-
+    /** Validate a Brazilian mobile number and expose its eleven national digits. */
     public function getCellPhone(string $key, ?string $default = null): RespectValidationMiddleware
     {
-        $exists = $this->has($key);
-        $raw    = $exists ? $this->getParam($key, $default) : $default;
+        return $this->validateField($key, static function ($value): ?string {
+            if ((!is_string($value) && !is_int($value)) || preg_match('/^[0-9() .+-]+$/D', (string) $value) !== 1) {
+                return null;
+            }
 
-        if (!$exists || is_null($raw) || $raw === '') {
-            return new RespectValidationMiddleware($key, $raw, null, true, $this->params);
-        }
+            $digits = preg_replace('/\D/', '', (string) $value);
 
-        // Remove tudo que não é dígito: espaços, +, (, ), -
-        $digits = preg_replace('/\D/', '', (string) $raw);
-
-        if (strlen($digits) !== 11) {
-            return new RespectValidationMiddleware($key, $raw, null, false, $this->params);
-        }
-
-        return new RespectValidationMiddleware($key, $raw, $digits, true, $this->params);
+            return strlen($digits) === 11 ? $digits : null;
+        }, $default);
     }
 
+    /** Validate a list of integers received as a PHP array or JSON array. */
+    public function getIntArrayVal(string $key, ?array $default = []): RespectValidationMiddleware
+    {
+        return $this->validateField($key, function ($value): ?array {
+            $items = is_string($value) ? json_decode($value) : $value;
+
+            if (!is_array($items) || array_values($items) !== $items) {
+                return null;
+            }
+
+            $integers = [];
+            foreach ($items as $item) {
+                $integer = $this->sanitizer->getInt($item);
+                if ($integer === null) {
+                    return null;
+                }
+                $integers[] = $integer;
+            }
+
+            return $integers;
+        }, $default);
+    }
+
+    /** Validate one multipart upload while distinguishing absence from upload errors. */
+    public function getFile(string $key, ?array $default = null): FileValidationMiddleware
+    {
+        return new FileValidationMiddleware($key, $_FILES[$key] ?? $default, true);
+    }
+
+    /** Normalize and filter single or multiple uploads. */
+    public function getFiles(string $key = 'all', int $maxSizeMb = 10, array $allowedMime = []): array
+    {
+        return $this->sanitizer->getFiles($key, $maxSizeMb, $allowedMime);
+    }
+
+    /** Return normalized uploads grouped by their multipart field names. */
+    public function getAllFiles(int $maxSizeMb = 10, array $allowedMime = []): array
+    {
+        return $this->sanitizer->getAllFiles($maxSizeMb, $allowedMime);
+    }
+
+    /** Return normalized uploads for one multipart field. */
+    public function getSingleFile(string $key, int $maxSizeMb = 10, array $allowedMime = []): array
+    {
+        return $this->sanitizer->getSingleFile($key, $maxSizeMb, $allowedMime);
+    }
+
+    /** Normalize a supplied filename for display or use as metadata. */
+    public function sanitizeFileName(string $name): string
+    {
+        return $this->sanitizer->sanitizeFileName($name);
+    }
+
+    /** Parse a supplied date value without discarding its time. */
+    public function parseDateValue(mixed $value): ?\DateTime
+    {
+        return $this->sanitizer->parseDateValue($value);
+    }
+
+    /** Format a supplied CPF with punctuation. */
+    public function getCpfFormatado(string $cpf): ?string
+    {
+        return $this->sanitizer->getCpfFormatado($cpf);
+    }
+
+    /** Format a supplied CPF using digits alone. */
+    public function getCpfSemFormatacao(string $cpf): ?string
+    {
+        return $this->sanitizer->getCpfSemFormatacao($cpf);
+    }
+
+    /** Alias for the SofDoc integer validator. */
+    public function getIntVal(string $key, ?int $default = null): RespectValidationMiddleware
+    {
+        return $this->getInt($key, $default);
+    }
+
+    /** Alias for the SofDoc string validator. */
+    public function getStringVal(string $key, ?string $default = null): RespectValidationMiddleware
+    {
+        return $this->getString($key, $default);
+    }
+
+    /** Alias for the SofDoc decimal validator. */
+    public function getFloatVal(string $key, ?float $default = null): RespectValidationMiddleware
+    {
+        return $this->getFloat($key, $default);
+    }
+
+    /** Alias for the SofDoc boolean validator. */
+    public function getBooleanVal(string $key, ?bool $default = null): RespectValidationMiddleware
+    {
+        return $this->getBoolean($key, $default);
+    }
+
+    /** Alias for the SofDoc email validator. */
+    public function getEmailVal(string $key, ?string $default = null): RespectValidationMiddleware
+    {
+        return $this->getEmail($key, $default);
+    }
+
+    /** Alias for the SofDoc date validator. */
+    public function getDataVal(string $key, ?string $default = null): RespectValidationMiddleware
+    {
+        return $this->getDate($key, $default);
+    }
+
+    /** Alias for the SofDoc mobile number validator. */
+    public function getCellPhoneVal(string $key, ?string $default = null): RespectValidationMiddleware
+    {
+        return $this->getCellPhone($key, $default);
+    }
+
+    /** Alias for the SofDoc multipart upload validator. */
+    public function getFileVal(string $key, ?array $default = null): FileValidationMiddleware
+    {
+        return $this->getFile($key, $default);
+    }
+
+    /** Preserve the original SofDoc spelling for existing consumers. */
+    public function getArrayIntenger(string $key, ?array $default = []): RespectValidationMiddleware
+    {
+        return $this->getIntArrayVal($key, $default);
+    }
+
+    /** Check whether a body field is a valid email address. */
     public function isEmail(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isEmail($this->getParam($key));
+        return $this->sanitizer->isEmail($this->params[$key] ?? null);
     }
 
+    /** Check whether a body field contains a string. */
     public function isString(string $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return is_string($this->getParam($key));
+        return $this->has($key) && is_string($this->params[$key]);
     }
 
+    /** Check whether a body field can be converted to a number. */
     public function isNumeric(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isNumeric($this->getParam($key));
+        return $this->sanitizer->isNumeric($this->params[$key] ?? null);
     }
 
+    /** Check whether a body field can be converted to a boolean. */
     public function isBoolean(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isBoolean($this->getParam($key));
+        return $this->sanitizer->isBoolean($this->params[$key] ?? null);
     }
 
+    /** Check whether a body field contains an array. */
     public function isArray(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isArray($this->getParam($key));
+        return is_array($this->params[$key] ?? null);
     }
 
+    /** Check whether a body field is present and explicitly null. */
     public function isNull(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isNull($this->getParam($key));
+        return array_key_exists($key, $this->params) && $this->params[$key] === null;
     }
 
+    /** Check whether a body field contains a valid date. */
     public function isDate(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isDate($this->getParam($key));
+        return $this->sanitizer->isDate($this->params[$key] ?? null);
     }
 
+    /** Check whether a body field contains a valid Brazilian CPF. */
     public function isCpf(mixed $key): bool
     {
-        if (!$this->has($key)) return false;
-
-        return parent::isCpf($this->getParam($key));
+        return $this->sanitizer->isCpf($this->params[$key] ?? null);
     }
 }

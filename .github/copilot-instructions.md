@@ -26,7 +26,7 @@ index.php -> bootstrap.php -> app.php (App class) -> routes.php -> Controller ->
 
 1. Register in routes.php: `$app->post("resource/action", [ResourceController::class, "methodName"])`
    - Short class names auto-resolve to `App\Controllers\` — no full namespace needed in routes
-2. Create `app/Models/ResourceModel.php` — table mirror (table name, primary key, fillable columns)
+2. Generate `app/Models/ResourceModel.php` with `composer make:model Resource` and configure its table metadata
 3. Create `app/Repository/ResourceRepository.php` — SQL queries using Model + Database singleton
 4. Create `app/Services/ResourceService.php` — business logic using Repository
 5. Create `app/Controllers/ResourceController.php` extending `Controller` — uses Service
@@ -69,17 +69,19 @@ $db->execute("CREATE TABLE ...");          // DDL / no return value
 
 ## Validation
 
-Uses `respect/validation`. Pattern from UserController:
+Use the native `Request` field helpers. End a chain with `required()` for a required field or `->value` for an optional field. Use `getRawStringVal()` for passwords and other exact text.
 
 ```php
-use Respect\Validation\Validator as v;
-$validator = v::key('user_email', v::email())->key('user_password', v::stringType()->length(6, null));
+use App\Core\ValidationException;
+
 try {
-    $validator->assert($params);
-} catch (NestedValidationException $e) {
-    return $response->validationError($e->getMessages());
+    $email = $request->getEmailVal('user_email')->invalidType()->strMaxLength(150)->required();
+} catch (ValidationException $exception) {
+    return $response->validationError([$exception->getField() => $exception->getMessage()]);
 }
 ```
+
+See [Validation and sanitization](../docs/validation.md) for types, rules and uploads.
 
 ## Authentication (`App\Core\Auth`)
 
@@ -100,7 +102,7 @@ composer install
 
 # Run migrations
 php migrate.php migrate
-php migrate.php rollback [n]
+php migrate.php rollback 2
 php migrate.php status
 php migrate.php make migration_name
 
@@ -109,6 +111,9 @@ php seed.php seed
 php seed.php run seeder_name
 php seed.php status
 php seed.php reset
+
+# Scaffold a model
+composer make:model Product
 ```
 
 ## Migration / Seed File Structure

@@ -1,6 +1,6 @@
 # Simple API - PHP Micro Framework
 
-A lightweight PHP micro-framework with **Controller / Service / Repository / Model** pattern. An extremely simplified alternative to Laravel, perfect for small to medium REST APIs.
+A lightweight PHP micro-framework for small to medium REST APIs with a **Controller / Service / Repository / Model** architecture.
 
 ## Features
 
@@ -11,7 +11,8 @@ A lightweight PHP micro-framework with **Controller / Service / Repository / Mod
 -  **Migration** system (migrate, rollback, status, make)
 -  **Seeder** system for test data
 -  **Session-based Auth** with CSRF protection
--  **Validation** via [Respect/Validation](https://respect-validation.readthedocs.io/)
+-  **Native validation and sanitization** for request fields and uploads
+-  **Model generator** via `composer make:model`
 -  **Structured logging** utility
 -  **Soft delete** support
 -  **CORS** handling
@@ -20,16 +21,17 @@ A lightweight PHP micro-framework with **Controller / Service / Repository / Mod
 
 - PHP 8.0+
 - Composer
-- MySQL 5.7+ or PostgreSQL 12+
-- Apache with `mod_rewrite` enabled
+- MySQL 5.7+ with `pdo_mysql`, or PostgreSQL 12+ with `pdo_pgsql`
+- `fileinfo` for upload MIME validation
+- For Apache, enable `mod_rewrite` and `mod_access_compat`. The PHP development server also works.
 
 ## Quick Start
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-username/simple-api.git
-cd simple-api
+git clone --branch homolog https://github.com/AtanaelMendes/simple_api.git
+cd simple_api
 ```
 
 ### 2. Install dependencies
@@ -44,24 +46,28 @@ composer install
 cp .env.example .env
 ```
 
-Edit `.env` with your database credentials:
+On PowerShell, use `Copy-Item .env.example .env`. Set your database credentials in `.env`. The connection requires a nonempty `DB_PASSWORD`.
 
 ```env
 APP_DEBUG=true
 
 DB_CONNECTION=mysql
-DB_HOST=localhost
+DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_DATABASE=simple_api
-DB_USERNAME=root
-DB_PASSWORD=
+DB_USERNAME=simple_api
+DB_PASSWORD=your-local-password
 ```
 
 ### 4. Create the database
 
+With MySQL, create the database with `utf8mb4`.
+
 ```sql
 CREATE DATABASE simple_api CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
+
+With PostgreSQL, use `CREATE DATABASE simple_api;` and set `DB_CONNECTION=postgresql` and `DB_PORT=5432` in `.env`. Grant the configured user permission to connect and manage the schema.
 
 ### 5. Run migrations
 
@@ -71,24 +77,40 @@ php migrate.php migrate
 
 ### 6. (Optional) Run seeders
 
+The current seeder history uses MySQL SQL. Run this after applying migrations to a MySQL development database.
+
 ```bash
 php seed.php seed
 ```
 
 ### 7. Configure Apache
 
-Point your Apache virtual host or document root to the project folder. Make sure `mod_rewrite` is enabled. The included `.htaccess` handles URL rewriting automatically.
+Point your Apache virtual host to the project folder, or place the project in a subdirectory of the document root. Enable overrides for the included [`.htaccess`](.htaccess), which rewrites requests such as `/simple_api/users/1`.
 
-If your project lives in a subfolder (e.g. `http://localhost/simple_api/`), it works out of the box.
+### PHP development server
+
+Run this from the project root.
+
+```bash
+php -S 127.0.0.1:8080 -t . index.php
+```
+
+Check routing at `http://127.0.0.1:8080/hello-world`.
+
+### Docker Compose on master
+
+The `master` branch provides an optional Docker Compose setup with PHP, Apache and MySQL. See its [Docker setup and examples](https://github.com/AtanaelMendes/simple_api/blob/master/README.md#development-with-docker-optional).
 
 ## Project Structure
 
-```
+```text
 simple_api/
 ├── index.php              # Entry point: CORS, autoloader, route dispatch
 ├── bootstrap.php          # Loads Composer, parses .env, defines DEBUG
 ├── app.php                # App class: route registration & dispatch
 ├── routes.php             # Route definitions
+├── composer.json          # Composer dependencies, autoload and scripts
+├── composer.lock          # Resolved Composer dependency versions
 ├── migrate.php            # CLI: migration commands
 ├── seed.php               # CLI: seeder commands
 ├── .env.example           # Environment template
@@ -101,12 +123,15 @@ simple_api/
 │   │   └── UserController.php     # Example CRUD
 │   │
 │   ├── Services/          # Business logic layer
+│   │   ├── Service.php
 │   │   └── UserService.php
 │   │
 │   ├── Repository/        # Data access layer (SQL queries)
+│   │   ├── Repository.php
 │   │   └── UserRepository.php
 │   │
 │   ├── Models/            # Table mirrors (structure definition)
+│   │   ├── Model.php
 │   │   └── UserModel.php
 │   │
 │   ├── Core/              # Framework core
@@ -115,27 +140,41 @@ simple_api/
 │   │   ├── Migration.php  # Migration engine
 │   │   ├── Request.php    # HTTP request wrapper
 │   │   ├── Response.php   # HTTP response builder
-│   │   └── Seeder.php     # Seeder engine
+│   │   ├── Seeder.php     # Seeder engine
+│   │   ├── Sanitizer.php
+│   │   ├── Validator.php
+│   │   ├── RespectValidationMiddleware.php
+│   │   ├── FileValidator.php
+│   │   ├── FileValidationMiddleware.php
+│   │   ├── ValidationException.php
+│   │   ├── Jwt.php
+│   │   ├── Collabora.php
+│   │   ├── OnlyOffice.php
+│   │   └── UploadR2.php
 │   │
-│   ├── Config/
-│   │   └── Environment.php  # .env parser
+│   ├── config/             # Environment.php and legacy connection adapters
+│   ├── Exceptions/         # Database exception types
 │   │
 │   └── Utils/
-│       └── Logger.php     # File-based logger
+│       ├── Logger.php      # File-based logger
+│       └── UserSession.php # Legacy session helper
 │
 ├── database/
 │   ├── migrations/        # Migration files
 │   └── seeds/             # Seeder files
 │
-├── logs/                  # Auto-generated log files
-└── test/                  # HTTP test files
+├── docs/                  # HTTP, database, validation and integration guides
+├── logs/                  # PHP error logs from index.php and bootstrap.php
+├── scripts/
+│   └── make-model.php      # Composer model generator
+└── test/
+    ├── helloworld.http    # HTTP request examples
+    └── validation.php     # Native validation regression checks
 ```
 
 ## Request Lifecycle
 
-```
-Request → index.php → bootstrap.php → app.php (routing) → Controller → Service → Repository → Model → Database
-```
+The entry point in `index.php` loads `bootstrap.php` and dispatches the endpoint registered in `routes.php`. The router in `app.php` calls the controller with a `Request` and `Response`. The controller validates input and calls the service, which delegates persistence to the repository. The repository uses model metadata and the PDO-backed `Database` to read or write data. The controller returns the response to the router.
 
 ### Layer Responsibilities
 
@@ -148,10 +187,11 @@ Request → index.php → bootstrap.php → app.php (routing) → Controller →
 
 ## Example: User CRUD
 
-The template includes a complete User CRUD as an example:
+The template includes a routing check and a complete user CRUD example. The commands use the PHP development server. For Apache, adjust the base URL to match your virtual host or subdirectory.
 
 | Method | Endpoint        | Description       |
 |--------|-----------------|-------------------|
+| GET    | `/hello-world`  | Check routing     |
 | POST   | `/users`        | Create user       |
 | GET    | `/users`        | List all users    |
 | GET    | `/users/{id}`   | Get user by ID    |
@@ -161,7 +201,7 @@ The template includes a complete User CRUD as an example:
 ### Create a user
 
 ```bash
-curl -X POST http://localhost/simple_api/users \
+curl -X POST http://127.0.0.1:8080/users \
   -H "Content-Type: application/json" \
   -d '{"user_name": "John Doe", "user_email": "john@example.com", "user_password": "secret123"}'
 ```
@@ -169,19 +209,21 @@ curl -X POST http://localhost/simple_api/users \
 ### List users
 
 ```bash
-curl http://localhost/simple_api/users
+curl http://127.0.0.1:8080/users
 ```
 
 ### Get a user
 
 ```bash
-curl http://localhost/simple_api/users/1
+curl http://127.0.0.1:8080/users/1
 ```
+
+Use the ID returned on creation if it differs from `1`.
 
 ### Update a user
 
 ```bash
-curl -X PUT http://localhost/simple_api/users/1 \
+curl -X PUT http://127.0.0.1:8080/users/1 \
   -H "Content-Type: application/json" \
   -d '{"user_name": "Jane Doe"}'
 ```
@@ -189,8 +231,10 @@ curl -X PUT http://localhost/simple_api/users/1 \
 ### Delete a user (soft delete)
 
 ```bash
-curl -X DELETE http://localhost/simple_api/users/1
+curl -X DELETE http://127.0.0.1:8080/users/1
 ```
+
+The user service hashes passwords and omits the hash from responses. Protect these example routes in your application using the [authentication guide](docs/http.md#session-authentication-and-csrf).
 
 ## How to Add a New Resource
 
@@ -200,7 +244,7 @@ curl -X DELETE http://localhost/simple_api/users/1
 php migrate.php make create_products_table
 ```
 
-Edit the generated file in `database/migrations/` with your SQL.
+Edit the generated file in `database/migrations/`. This walkthrough uses a `products` table with `id`, `name` and a nullable `deleted_at`. See the [complete migration example](docs/database.md#migrations).
 
 ### 2. Run the migration
 
@@ -210,37 +254,36 @@ php migrate.php migrate
 
 ### 3. Create a Model
 
-The Model is the table mirror — it defines structure only, no SQL:
+Generate `app/Models/ProductModel.php` with Composer.
+
+```bash
+composer make:model Product
+```
+
+The generated class extends `App\Models\Model` and uses `products` as the table and `id` as the primary key. Set the writable fields to match your migration.
 
 ```php
-// app/Models/ProductModel.php
 <?php
+
 namespace App\Models;
 
-class ProductModel
+class ProductModel extends Model
 {
     protected $table = 'products';
     protected $primaryKey = 'id';
-
-    protected $fillable = [
-        'name',
-        'price',
-        'description',
-    ];
-
-    public function getTable()       { return $this->table; }
-    public function getPrimaryKey()  { return $this->primaryKey; }
-    public function getFillable()    { return $this->fillable; }
+    protected $fillable = ['name'];
 }
 ```
 
+To specify a different table and primary key when generating a model, pass both as arguments. See [models, relations and repositories](docs/database.md#models-relations-and-repositories).
+
 ### 4. Create a Repository
 
-The Repository handles all SQL queries (data access):
+Create `app/Repository/ProductRepository.php` to query active products.
 
 ```php
-// app/Repository/ProductRepository.php
 <?php
+
 namespace App\Repository;
 
 use App\Core\Database;
@@ -248,8 +291,8 @@ use App\Models\ProductModel;
 
 class ProductRepository
 {
-    private $db;
-    private $model;
+    private Database $db;
+    private ProductModel $model;
 
     public function __construct()
     {
@@ -257,13 +300,13 @@ class ProductRepository
         $this->model = new ProductModel();
     }
 
-    public function findAll()
+    public function findAll(): array
     {
         $table = $this->model->getTable();
         return $this->db->select("SELECT * FROM {$table} WHERE deleted_at IS NULL");
     }
 
-    public function findById($id)
+    public function findById(string $id): ?array
     {
         $table = $this->model->getTable();
         $pk = $this->model->getPrimaryKey();
@@ -271,7 +314,7 @@ class ProductRepository
             "SELECT * FROM {$table} WHERE {$pk} = :id AND deleted_at IS NULL LIMIT 1",
             ['id' => $id]
         );
-        return !empty($result) ? $result[0] : false;
+        return $result[0] ?? null;
     }
 
     // ... add create, update, softDelete methods
@@ -280,30 +323,30 @@ class ProductRepository
 
 ### 5. Create a Service
 
-The Service holds all business logic:
+Create `app/Services/ProductService.php` to keep business rules outside the controller.
 
 ```php
-// app/Services/ProductService.php
 <?php
+
 namespace App\Services;
 
 use App\Repository\ProductRepository;
 
-class ProductService
+class ProductService extends Service
 {
-    private $repository;
+    private ProductRepository $repository;
 
     public function __construct()
     {
         $this->repository = new ProductRepository();
     }
 
-    public function getAll()
+    public function getAll(): array
     {
         return $this->repository->findAll();
     }
 
-    public function getById($id)
+    public function getById(string $id): ?array
     {
         return $this->repository->findById($id);
     }
@@ -314,11 +357,11 @@ class ProductService
 
 ### 6. Create a Controller
 
-The Controller handles HTTP concerns only:
+Create `app/Controllers/ProductController.php` to handle requests and return responses.
 
 ```php
-// app/Controllers/ProductController.php
 <?php
+
 namespace App\Controllers;
 
 use App\Core\Request;
@@ -327,7 +370,7 @@ use App\Services\ProductService;
 
 class ProductController extends Controller
 {
-    private $service;
+    private ProductService $service;
 
     public function __construct()
     {
@@ -335,30 +378,44 @@ class ProductController extends Controller
         $this->service = new ProductService();
     }
 
-    public function index(Request $request, Response $response)
+    public function index(Request $request, Response $response): Response
     {
         $products = $this->service->getAll();
         return $response->success($products, 'Products retrieved');
+    }
+
+    public function show(Request $request, Response $response): Response
+    {
+        $product = $this->service->getById($request->getRouteParam('id'));
+
+        if ($product === null) {
+            return $response->notFound('Product not found');
+        }
+
+        return $response->success($product, 'Product retrieved');
     }
 }
 ```
 
 ### 7. Register routes
 
+Import the controller and register its implemented actions in `routes.php`.
+
 ```php
-// routes.php
-$app->get("products", [ProductController::class, "index"]);
-$app->get("products/{id}", [ProductController::class, "show"]);
-$app->post("products", [ProductController::class, "store"]);
-$app->put("products/{id}", [ProductController::class, "update"]);
-$app->delete("products/{id}", [ProductController::class, "destroy"]);
+use App\Controllers\ProductController;
+
+/** @see ProductController::index() */
+$app->get('products', [ProductController::class, 'index']);
+
+/** @see ProductController::show() */
+$app->get('products/{id}', [ProductController::class, 'show']);
 ```
 
-> **Note:** Short class names in routes auto-resolve to `App\Controllers\` namespace.
+The router also resolves short class names under `App\Controllers\`. To add write operations, implement `store()`, `update()` and `destroy()` and register them with `post()`, `put()` and `delete()`. See the [user routes](routes.php) and [user controller](app/Controllers/UserController.php) for working examples.
 
 ## Response Helpers
 
-All controller methods receive `Request` and `Response` objects. Use the response helpers:
+Controller actions can receive `Request` and `Response` objects. Return a response using the helper that matches the result.
 
 ```php
 return $response->success($data, "Message");          // 200
@@ -374,6 +431,8 @@ return $response->noContent();                         // 204
 ## Database Methods
 
 ```php
+use App\Core\Database;
+
 $db = Database::getInstance();
 
 $db->select("SELECT * FROM users WHERE id = :id", ['id' => 1]);   // returns array of rows
@@ -383,27 +442,32 @@ $db->delete("DELETE FROM users WHERE ...", $params);               // returns af
 $db->execute("CREATE TABLE ...");                                  // DDL statements
 ```
 
+Bind external values with SQL placeholders. The [PDO reference](docs/database.md#pdo-helpers) also covers transactions and connection methods.
+
 ## Validation
 
-Uses [Respect/Validation](https://respect-validation.readthedocs.io/):
+The native `Request` field helpers return a chainable validator. Use `required()` to require and return a value, or `->value` to read an optional field. Use `invalidType()` to reject a supplied value of the wrong type.
 
 ```php
-use Respect\Validation\Validator as v;
-use Respect\Validation\Exceptions\NestedValidationException;
-
-$validator = v::key('user_email', v::email())
-    ->key('user_password', v::stringType()->length(6, null));
+use App\Core\ValidationException;
 
 try {
-    $validator->assert($params);
-} catch (NestedValidationException $e) {
-    return $response->validationError($e->getMessages());
+    $email = $request->getEmailVal('user_email')
+        ->invalidType('Enter a valid email address.')
+        ->strMaxLength(150)
+        ->required('Enter an email address.');
+} catch (ValidationException $exception) {
+    return $response->validationError([
+        $exception->getField() => $exception->getMessage(),
+    ]);
 }
 ```
 
+Use `getRawStringVal()` for passwords and other values whose bytes must be preserved. See [validation and sanitization](docs/validation.md) for the available rules, standalone sanitizer and upload middleware.
+
 ## Logger
 
-Built-in file-based logger (`App\Utils\Logger`) with 3 severity levels. Log files are auto-created in the `logs/` folder with daily rotation.
+The entry point and bootstrap write PHP errors to the root `logs/` directory. The application logger `App\Utils\Logger` offers three levels and uses date-stamped filenames. It currently targets `app/logs/` and has a file-initialization issue on fresh installs. See [logging behavior](docs/http.md#logging).
 
 ### Signature
 
@@ -415,13 +479,13 @@ Logger::info($message, $context, $filePrefix);
 
 | Parameter     | Type            | Description                                                                 |
 |---------------|-----------------|-----------------------------------------------------------------------------|
-| `$message`    | `string|array`  | The log message. Arrays are automatically converted to JSON.                |
+| `$message`    | String or array | The log message. Arrays are converted to JSON.                              |
 | `$context`    | `string`        | Context info — typically file name and line number.                          |
-| `$filePrefix` | `string`        | Log file prefix. Default: `"logErrors"`. File: `logs/{prefix}{dd-mm-YYYY}.log` |
+| `$filePrefix` | `string`        | Defaults to `"logErrors"`. Filenames follow `{prefix}{dd-mm-YYYY}.log`.       |
 
 ### Log File Format
 
-Files are saved in `logs/` with the naming pattern `{filePrefix}{dd-mm-YYYY}.log`:
+Application log entries include a level, timestamp, context and message.
 
 ```
 ERROR [2026-03-05 14:30:00] UserController.php linha-> 34 Connection refused
@@ -460,25 +524,25 @@ Logger::info("User #5 updated profile", basename(__FILE__)." linha-> ".__LINE__,
 
 ### Logging Arrays
 
-Arrays are automatically serialized to JSON:
+Arrays are serialized as pretty-printed JSON.
 
 ```php
 Logger::info(['action' => 'login', 'user_id' => 5], basename(__FILE__)." linha-> ".__LINE__, "AuthController_");
-// Output: INFO [2026-03-05 14:30:00] AuthController.php linha-> 12 {"action":"login","user_id":5}
+// The message contains the action and user ID in JSON.
 ```
 
 ### Grouping Logs by File Prefix
 
-The third parameter lets you group logs into separate files per controller or feature:
+Use the third parameter to group logs by controller or feature.
 
 ```php
-// logs/UserController_05-03-2026.log
+// UserController_05-03-2026.log
 Logger::error($msg, $ctx, "UserController_");
 
-// logs/AuthController_05-03-2026.log
+// AuthController_05-03-2026.log
 Logger::error($msg, $ctx, "AuthController_");
 
-// logs/logErrors05-03-2026.log  (default)
+// logErrors05-03-2026.log (default)
 Logger::error($msg, $ctx);
 ```
 
@@ -488,8 +552,8 @@ Logger::error($msg, $ctx);
 
 ```bash
 php migrate.php migrate          # Run pending migrations
-php migrate.php rollback         # Rollback last migration
-php migrate.php rollback 3       # Rollback last 3 migrations
+php migrate.php rollback         # Roll back the latest batch
+php migrate.php rollback 3       # Roll back the latest three batches
 php migrate.php status           # Show migration status
 php migrate.php make <name>      # Create new migration file
 ```
@@ -500,12 +564,21 @@ php migrate.php make <name>      # Create new migration file
 php seed.php seed                # Run all pending seeders
 php seed.php run <name>          # Run a specific seeder
 php seed.php status              # Show seeder status
-php seed.php reset               # Clear seeder history (allows re-run)
+php seed.php reset               # Clear seeder history without deleting seeded rows
 ```
+
+### Composer model generator
+
+```bash
+composer make:model Product
+composer make:model ProductCategory product_categories category_id
+```
+
+Run these commands from the project root. See the [database and CLI guide](docs/database.md) for migration callbacks, seeder examples and model configuration.
 
 ## Authentication
 
-Session-based authentication with 4-hour timeout:
+Session-based authentication uses a four-hour inactivity timeout.
 
 ```php
 use App\Core\Auth;
@@ -516,6 +589,19 @@ Auth::user();          // Returns current user or null
 Auth::logout();        // End session
 ```
 
+Call `Auth::check()` before reading the user on a protected action. Issue a CSRF token with `Auth::getCsrfToken()` and validate it on state-changing requests with `Auth::validateCsrfToken($token)`. See [session authentication and CSRF](docs/http.md#session-authentication-and-csrf).
+
+## Guides and tests
+
+| Guide | Topics |
+| --- | --- |
+| [HTTP and application structure](docs/http.md) | Routes, requests, responses, authentication, CORS and logging |
+| [Validation and sanitization](docs/validation.md) | Native middleware, field normalization, dates, CPF and uploads |
+| [Database and CLI](docs/database.md) | Migrations, seeders, repositories, model relationships and Composer scripts |
+| [Integration helpers](docs/integrations.md) | JWT and the current scope of the document editing and object storage helpers |
+
+Run `php test/validation.php` for the database-independent validation checks. The [HTTP examples](test/helloworld.http) run against your local API.
+
 ## License
 
-MIT License - feel free to use this in your projects.
+[MIT](LICENSE)

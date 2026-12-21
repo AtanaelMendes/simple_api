@@ -8,9 +8,11 @@
             "App\\": "app/"
         }
     },
+    "scripts": {
+        "make:model": "@php scripts/make-model.php"
+    },
     "require": {
         "php": ">=8.0",
-        "vlucas/phpdotenv": "^2.0",
-        "respect/validation": "^2.4"
+        "vlucas/phpdotenv": "^2.0"
     }
 }
